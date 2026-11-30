@@ -1,7 +1,10 @@
 package com.example.dtek.model
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.widget.Toast
 import com.example.dtek.internet.DetekClient
 import com.example.dtek.utils.Utils
 import kotlinx.coroutines.CoroutineScope
@@ -24,17 +27,28 @@ object ViewControl : IAddressService {
     private val addressFlow = MutableStateFlow<List<Address>>(emptyList())
     private val detek = DetekClient()
 
+    // Текст для вікна діагностики (null = вікно закрите)
+    val debugInfo = MutableStateFlow<String?>(null)
+
     @Volatile private var csrf: String = ""
     @Volatile private var data: JsonObject = JsonObject(emptyMap())
+    @Volatile private var appContext: Context? = null
 
-    fun prepareForRequest() {
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                csrf = detek.requestCSRF()
-            } catch (e: Exception) {
-                Log.e(TAG, "CSRF failed", e)
-            }
+    fun prepareForRequest() {}
+
+    private fun toast(msg: String) {
+        val c = appContext ?: return
+        Handler(Looper.getMainLooper()).post {
+            Toast.makeText(c, msg, Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun showDebug(city: String, street: String, note: String) {
+        debugInfo.value = "Місто: $city\n" +
+            "Вулиця: $street\n" +
+            "Запит: ${Utils.addressToUrl(Address(city = city, street = street))}\n\n" +
+            "$note\n\n" +
+            "Відповідь сервера:\n${detek.lastResponse}"
     }
 
     private fun readAddressesFromFiles(context: Context): List<Address> {
@@ -53,11 +67,15 @@ object ViewControl : IAddressService {
 
     override fun readAddresses(context: Context) {
         val app = context.applicationContext
+        appContext = app
         addressFlow.value = readAddressesFromFiles(app)
         try {
-            data = Json.parseToJsonElement(DetekClient.getAddressList()).jsonObject
+            val html = DetekClient.getHtml()
+            csrf = DetekClient.parseCsrf(html)
+            data = Json.parseToJsonElement(DetekClient.parseAddressList(html)).jsonObject
         } catch (e: Exception) {
             Log.e(TAG, "Cannot load cities", e)
+            toast("Не вдалося завантажити міста: ${e.message}")
         }
     }
 
@@ -70,19 +88,36 @@ object ViewControl : IAddressService {
             else -> emptyList()
         }
 
+    private fun refreshCsrf() {
+        csrf = DetekClient.parseCsrf(DetekClient.getHtml())
+    }
+
     override suspend fun getBuildings(city: String, street: String): List<String> =
         withContext(Dispatchers.IO) {
             try {
-                if (csrf.isEmpty()) csrf = detek.requestCSRF()
-                val resp = detek.request(csrf, Address(city = city, street = street))
-                if (resp.isEmpty()) return@withContext emptyList()
-                when (val d = Json.parseToJsonElement(resp).jsonObject["data"]) {
+                if (csrf.isEmpty()) refreshCsrf()
+                val address = Address(city = city, street = street)
+                var resp = detek.request(csrf, address)
+                if (resp.isEmpty()) {
+                    refreshCsrf()
+                    resp = detek.request(csrf, address)
+                }
+                if (resp.isEmpty()) {
+                    showDebug(city, street, "Сервер не повернув тіло відповіді.")
+                    return@withContext emptyList()
+                }
+                val result = when (val d = Json.parseToJsonElement(resp).jsonObject["data"]) {
                     is JsonObject -> d.keys.toList()
                     is JsonArray -> d.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                     else -> emptyList()
                 }
+                if (result.isEmpty()) {
+                    showDebug(city, street, "Відповідь отримано, але список будинків порожній.")
+                }
+                result
             } catch (e: Exception) {
                 Log.e(TAG, "Buildings failed", e)
+                showDebug(city, street, "Помилка: ${e.message}")
                 emptyList()
             }
         }
