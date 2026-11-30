@@ -20,7 +20,6 @@ class Utils {
             File(context.filesDir, "$name.json").writeText(json.encodeToString(address))
         }
 
-        // повертає імена файлів (з розширенням) або null
         fun getFiles(context: Context): Set<String>? =
             context.filesDir.listFiles()
                 ?.filter { it.isFile }
@@ -35,6 +34,20 @@ class Utils {
 
         fun checkFileExtensionForJson(fileName: String): Boolean =
             File(fileName).extension == "json"
+
+        // Усі збережені адреси
+        fun loadAddresses(context: Context): List<Address> {
+            val app = context.applicationContext
+            return getFiles(app).orEmpty()
+                .filter { checkFileExtensionForJson(it) }
+                .mapNotNull {
+                    try {
+                        fromJsonToObject(readFromFile(app, it))
+                    } catch (e: Exception) {
+                        null
+                    }
+                }
+        }
 
         fun removeFile(context: Context, name: String) {
             val file = File(context.filesDir, "$name.json")
