@@ -13,15 +13,17 @@ jobs:
       - name: Arrange project structure
         run: |
           J=app/src/main/java/com/example/dtek
-          mkdir -p $J/model $J/internet $J/utils $J/ui/theme app/src/main/res/values
+          mkdir -p $J/model $J/internet $J/utils $J/ui/theme $J/work app/src/main/res/values
           mv MainActivity.kt $J/
-          mv Address.kt ViewControl.kt IAddressService.kt $J/model/
+          mv Address.kt ViewControl.kt IAddressService.kt PowerChecker.kt $J/model/
           mv DetekClient.kt IDetekClient.kt $J/internet/
           mv Utils.kt $J/utils/
+          mv PowerWorker.kt $J/work/
           mv AddressCard.kt AutoCompleteTextView.kt Color.kt Theme.kt Type.kt $J/ui/theme/
           mv AndroidManifest.xml app/src/main/
           mv colors.xml strings.xml themes.xml app/src/main/res/values/
           sed -i '/ic_launcher/d;/data_extraction_rules/d;/backup_rules/d' app/src/main/AndroidManifest.xml
+          grep -q POST_NOTIFICATIONS app/src/main/AndroidManifest.xml || sed -i 's|<application|<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application|' app/src/main/AndroidManifest.xml
           sed -i '1i @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)' $J/ui/theme/AutoCompleteTextView.kt
 
       - name: Write Gradle files
@@ -96,6 +98,7 @@ jobs:
               implementation("androidx.compose.ui:ui-tooling-preview")
               implementation("androidx.compose.material3:material3")
               implementation("androidx.compose.material:material-icons-core")
+              implementation("androidx.work:work-runtime-ktx:2.8.1")
               implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.2.2")
           }
           EOF
