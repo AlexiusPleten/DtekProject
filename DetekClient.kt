@@ -36,8 +36,9 @@ class DetekClient : IDetekClient {
             }
         }
 
-        fun parseAddressList(html: String): String {
-            val meta = "DisconSchedule.streets = "
+        // Повертає JSON-текст змінної DisconSchedule.<name> зі сторінки
+        fun parseVar(html: String, name: String): String {
+            val meta = "DisconSchedule.$name = "
             val pos = html.indexOf(meta)
             if (pos < 0) return ""
             val start = pos + meta.length
@@ -45,6 +46,8 @@ class DetekClient : IDetekClient {
                 .filter { it > start }.minOrNull() ?: return ""
             return html.substring(start, end).trim().trimEnd(';')
         }
+
+        fun parseAddressList(html: String): String = parseVar(html, "streets")
 
         fun parseCsrf(html: String): String {
             val meta = "<meta name=\"csrf-token\" content=\""
