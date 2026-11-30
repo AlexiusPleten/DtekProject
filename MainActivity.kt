@@ -1,7 +1,6 @@
 package com.example.dtek
 
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -87,15 +86,14 @@ fun Greeting(name: String, modifier: Modifier = Modifier) {
     val debugText by ViewControl.debugInfo.collectAsState()
     val context = LocalContext.current
     var showDialog by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp)) {
             items(addressList) { address ->
                 AddressCard(
                     address = address,
-                    onAddressClicked = {
-                        Toast.makeText(context, "clicked on $address", Toast.LENGTH_SHORT).show()
-                    },
+                    onAddressClicked = { scope.launch { service.showInfo(address) } },
                     onAddressDeleted = { service.removeAddress(context, address) },
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
@@ -228,26 +226,3 @@ fun AddDialogButtons(
     Row(modifier = modifier, horizontalArrangement = Arrangement.Center) {
         TextButton(onClick = onDismissRequest, modifier = Modifier.padding(8.dp)) {
             Text("Скасувати")
-        }
-        TextButton(onClick = onConfirmation, enabled = confirmEnabled, modifier = Modifier.padding(8.dp)) {
-            Text("Додати")
-        }
-    }
-}
-
-@Composable
-private fun PickerRow(label: String, value: String, enabled: Boolean, onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-    ) {
-        Text(if (value.isEmpty()) label else "$label: $value")
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-fun GreetingPreview() {
-    DtekTheme { Greeting("Android") }
-}
