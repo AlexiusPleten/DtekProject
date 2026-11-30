@@ -3,6 +3,8 @@ package com.example.dtek.internet
 import androidx.annotation.WorkerThread
 import com.example.dtek.utils.Utils
 import com.example.dtek.model.Address
+import java.net.CookieHandler
+import java.net.CookieManager
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -11,9 +13,17 @@ class DetekClient : IDetekClient {
         const val ENDPOINT = "https://www.dtek-oem.com.ua/ua/ajax"
         const val PAGE = "https://www.dtek-oem.com.ua/ua/shutdowns"
         const val TAG = "----------DTEC----------"
-        private const val UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
+        private const val UA =
+            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
 
-        private fun getHtml(): String {
+        init {
+            // зберігаємо cookies між запитами (сесія + CSRF)
+            if (CookieHandler.getDefault() == null) {
+                CookieHandler.setDefault(CookieManager())
+            }
+        }
+
+        fun getHtml(): String {
             val c = URL(PAGE).openConnection() as HttpURLConnection
             return try {
                 c.connectTimeout = 10000
@@ -26,8 +36,7 @@ class DetekClient : IDetekClient {
             }
         }
 
-        fun getAddressList(): String {
-            val html = getHtml()
+        fun parseAddressList(html: String): String {
             val meta = "DisconSchedule.streets = "
             val pos = html.indexOf(meta)
             if (pos < 0) return ""
@@ -36,7 +45,19 @@ class DetekClient : IDetekClient {
                 .filter { it > start }.minOrNull() ?: return ""
             return html.substring(start, end).trim().trimEnd(';')
         }
+
+        fun parseCsrf(html: String): String {
+            val meta = "<meta name=\"csrf-token\" content=\""
+            val pos = html.lastIndexOf(meta)
+            if (pos < 0) return ""
+            val start = pos + meta.length
+            val end = html.indexOf('"', start)
+            return if (end > start) html.substring(start, end) else ""
+        }
     }
+
+    @Volatile
+    var lastResponse: String = ""
 
     override fun request(csrf: String, address: Address): String {
         val connection = URL(ENDPOINT).openConnection() as HttpURLConnection
@@ -48,8 +69,10 @@ class DetekClient : IDetekClient {
                 doInput = true
                 doOutput = true
                 setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                setRequestProperty("Accept", "application/json, text/javascript, */*; q=0.01")
                 setRequestProperty("X-CSRF-Token", csrf)
                 setRequestProperty("X-Requested-With", "XMLHttpRequest")
+                setRequestProperty("Origin", "https://www.dtek-oem.com.ua")
                 setRequestProperty("Referer", PAGE)
                 setRequestProperty("User-Agent", UA)
             }
@@ -57,10 +80,14 @@ class DetekClient : IDetekClient {
                 it.write(Utils.addressToUrl(address))
                 it.flush()
             }
-            android.util.Log.d(TAG, "Response Code: ${connection.responseCode}")
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) return ""
-            connection.inputStream.bufferedReader().use { it.readText() }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            lastResponse = "HTTP $code: " + body.take(2000)
+            android.util.Log.d(TAG, lastResponse)
+            if (code != HttpURLConnection.HTTP_OK) "" else body
         } catch (e: Exception) {
+            lastResponse = "Помилка: ${e.message}"
             android.util.Log.e(TAG, "Request failed", e)
             ""
         } finally {
@@ -69,14 +96,5 @@ class DetekClient : IDetekClient {
     }
 
     @WorkerThread
-    fun requestCSRF(): String = getCSRFToken(getHtml())
-
-    private fun getCSRFToken(html: String): String {
-        val meta = "<meta name=\"csrf-token\" content=\""
-        val pos = html.lastIndexOf(meta)
-        if (pos < 0) return ""
-        val start = pos + meta.length
-        val end = html.indexOf('"', start)
-        return if (end > start) html.substring(start, end) else ""
-    }
+    fun requestCSRF(): String = parseCsrf(getHtml())
 }
