@@ -1,0 +1,226 @@
+package com.example.dtek
+
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.Card
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import com.example.dtek.model.Address
+import com.example.dtek.model.IAddressService
+import com.example.dtek.model.ViewControl
+import com.example.dtek.ui.theme.AddressCard
+import com.example.dtek.ui.theme.AutoCompleteDialog
+import com.example.dtek.ui.theme.DtekTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        ViewControl.prepareForRequest()
+        readAddresses()
+        setContent {
+            DtekTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    Greeting("DETEK")
+                }
+            }
+        }
+    }
+
+    private fun readAddresses() {
+        val app = applicationContext
+        CoroutineScope(Dispatchers.IO).launch {
+            IAddressService.get().readAddresses(app)
+        }
+    }
+}
+
+@Composable
+fun Greeting(name: String, modifier: Modifier = Modifier) {
+    val service = IAddressService.get()
+    val addressList by service.getAddresses().collectAsState()
+    val context = LocalContext.current
+    var showDialog by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp)) {
+            items(addressList) { address ->
+                AddressCard(
+                    address = address,
+                    onAddressClicked = {
+                        Toast.makeText(context, "clicked on $address", Toast.LENGTH_SHORT).show()
+                    },
+                    onAddressDeleted = { service.removeAddress(context, address) },
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+            }
+        }
+        FloatingActionButton(
+            shape = CircleShape,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            onClick = { showDialog = true }
+        ) {
+            Icon(Icons.Filled.Add, "Floating Action Button")
+        }
+
+        if (showDialog) {
+            AddDialog(
+                onDismissRequest = { showDialog = false },
+                onConfirmation = { address ->
+                    service.addAddress(context, address)
+                    showDialog = false
+                }
+            )
+        }
+    }
+}
+
+private enum class Picker { CITY, STREET, BUILDING }
+
+@Composable
+fun AddDialog(
+    onDismissRequest: () -> Unit,
+    onConfirmation: (Address) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val service = IAddressService.get()
+    val scope = rememberCoroutineScope()
+    var city by remember { mutableStateOf("") }
+    var street by remember { mutableStateOf("") }
+    var building by remember { mutableStateOf("") }
+    var buildings by remember { mutableStateOf<List<String>>(emptyList()) }
+    var picker by remember { mutableStateOf<Picker?>(null) }
+
+    Dialog(onDismissRequest = onDismissRequest) {
+        Card(
+            modifier = modifier.fillMaxWidth().padding(16.dp),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                PickerRow("Місто", city, true) { picker = Picker.CITY }
+                PickerRow("Вулиця", street, city.isNotEmpty()) { picker = Picker.STREET }
+                PickerRow("Будинок", building, street.isNotEmpty()) { picker = Picker.BUILDING }
+                AddDialogButtons(
+                    modifier = Modifier.fillMaxWidth(),
+                    confirmEnabled = city.isNotEmpty() && street.isNotEmpty(),
+                    onDismissRequest = onDismissRequest,
+                    onConfirmation = {
+                        onConfirmation(Address(city = city, street = street, num = building))
+                    }
+                )
+            }
+        }
+    }
+
+    when (picker) {
+        Picker.CITY -> AutoCompleteDialog(
+            title = "Місто",
+            list = service.getCities(),
+            initial = city,
+            onSelected = { value ->
+                if (value != city) { street = ""; building = ""; buildings = emptyList() }
+                city = value
+                picker = null
+            },
+            onDismiss = { picker = null }
+        )
+        Picker.STREET -> AutoCompleteDialog(
+            title = "Вулиця",
+            list = service.getStreets(city),
+            initial = street,
+            onSelected = { value ->
+                street = value
+                building = ""
+                buildings = emptyList()
+                picker = null
+                scope.launch { buildings = service.getBuildings(city, value) }
+            },
+            onDismiss = { picker = null }
+        )
+        Picker.BUILDING -> AutoCompleteDialog(
+            title = "Будинок",
+            list = buildings,
+            initial = building,
+            onSelected = { value -> building = value; picker = null },
+            onDismiss = { picker = null }
+        )
+        null -> Unit
+    }
+}
+
+@Composable
+fun AddDialogButtons(
+    modifier: Modifier,
+    onDismissRequest: () -> Unit,
+    onConfirmation: () -> Unit,
+    confirmEnabled: Boolean = true
+) {
+    Row(modifier = modifier, horizontalArrangement = Arrangement.Center) {
+        TextButton(onClick = onDismissRequest, modifier = Modifier.padding(8.dp)) {
+            Text("Скасувати")
+        }
+        TextButton(onClick = onConfirmation, enabled = confirmEnabled, modifier = Modifier.padding(8.dp)) {
+            Text("Додати")
+        }
+    }
+}
+
+@Composable
+private fun PickerRow(label: String, value: String, enabled: Boolean, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        Text(if (value.isEmpty()) label else "$label: $value")
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun GreetingPreview() {
+    DtekTheme { Greeting("Android") }
+}
