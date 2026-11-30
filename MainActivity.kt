@@ -122,7 +122,7 @@ fun Greeting(name: String, modifier: Modifier = Modifier) {
     if (text != null) {
         AlertDialog(
             onDismissRequest = { ViewControl.debugInfo.value = null },
-            title = { Text("Діагностика") },
+            title = { Text("Інформація") },
             text = {
                 SelectionContainer {
                     Text(
