@@ -226,3 +226,26 @@ fun AddDialogButtons(
     Row(modifier = modifier, horizontalArrangement = Arrangement.Center) {
         TextButton(onClick = onDismissRequest, modifier = Modifier.padding(8.dp)) {
             Text("Скасувати")
+        }
+        TextButton(onClick = onConfirmation, enabled = confirmEnabled, modifier = Modifier.padding(8.dp)) {
+            Text("Додати")
+        }
+    }
+}
+
+@Composable
+private fun PickerRow(label: String, value: String, enabled: Boolean, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        Text(if (value.isEmpty()) label else "$label: $value")
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun GreetingPreview() {
+    DtekTheme { Greeting("Android") }
+}
