@@ -13,8 +13,9 @@ interface IAddressService {
     fun getStreets(city: String): List<String>
     suspend fun getBuildings(city: String, street: String): List<String>
 
-    // Показує у вікні «Діагностика» сирі дані сервера для адреси
-    suspend fun showInfo(address: Address)
+    // Поточний стан світла для кожної адреси
+    fun getStatuses(): StateFlow<Map<Address, PowerStatus>>
+    suspend fun refreshStatuses()
 
     companion object {
         fun get(): IAddressService = ViewControl
