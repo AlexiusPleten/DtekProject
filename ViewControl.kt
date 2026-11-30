@@ -33,6 +33,13 @@ object ViewControl : IAddressService {
     @Volatile private var csrf: String = ""
     @Volatile private var data: JsonObject = JsonObject(emptyMap())
     @Volatile private var appContext: Context? = null
+    @Volatile private var pageHtml: String = ""
+
+    private fun snippet(name: String, n: Int = 1500): String {
+        val key = "DisconSchedule.$name = "
+        val p = pageHtml.indexOf(key)
+        return if (p < 0) "$name: не знайдено" else "$name: " + pageHtml.substring(p + key.length).take(n)
+    }
 
     fun prepareForRequest() {}
 
@@ -71,6 +78,7 @@ object ViewControl : IAddressService {
         addressFlow.value = readAddressesFromFiles(app)
         try {
             val html = DetekClient.getHtml()
+            pageHtml = html
             csrf = DetekClient.parseCsrf(html)
             data = Json.parseToJsonElement(DetekClient.parseAddressList(html)).jsonObject
         } catch (e: Exception) {
@@ -122,7 +130,7 @@ object ViewControl : IAddressService {
             }
         }
 
-        override suspend fun showInfo(address: Address) {
+    override suspend fun showInfo(address: Address) {
         withContext(Dispatchers.IO) {
             try {
                 if (csrf.isEmpty()) refreshCsrf()
@@ -137,17 +145,19 @@ object ViewControl : IAddressService {
                 }
                 val root = Json.parseToJsonElement(resp).jsonObject
                 val house = (root["data"] as? JsonObject)?.get(address.num)
+                val vars = Regex("DisconSchedule\\.(\\w+)\\s*=")
+                    .findAll(pageHtml).map { it.groupValues[1] }.distinct().toList()
                 debugInfo.value = "Адреса: ${address.city}, ${address.street}, ${address.num}\n\n" +
                     "Дані для будинку:\n${house ?: "не знайдено"}\n\n" +
-                    "Інші поля відповіді: ${root.keys - "data"}\n\n" +
-                    "Початок відповіді:\n${resp.take(3000)}"
+                    "Змінні на сторінці: $vars\n\n" +
+                    snippet("fact") + "\n\n" + snippet("preset")
             } catch (e: Exception) {
                 Log.e(TAG, "showInfo failed", e)
                 showDebug(address.city, address.street, "Помилка: ${e.message}")
             }
         }
     }
-        
+
     override fun getAddresses(): StateFlow<List<Address>> = addressFlow
 
     override fun removeAddress(context: Context, address: Address) {
