@@ -122,6 +122,32 @@ object ViewControl : IAddressService {
             }
         }
 
+        override suspend fun showInfo(address: Address) {
+        withContext(Dispatchers.IO) {
+            try {
+                if (csrf.isEmpty()) refreshCsrf()
+                var resp = detek.request(csrf, address)
+                if (resp.isEmpty()) {
+                    refreshCsrf()
+                    resp = detek.request(csrf, address)
+                }
+                if (resp.isEmpty()) {
+                    showDebug(address.city, address.street, "Порожня відповідь сервера.")
+                    return@withContext
+                }
+                val root = Json.parseToJsonElement(resp).jsonObject
+                val house = (root["data"] as? JsonObject)?.get(address.num)
+                debugInfo.value = "Адреса: ${address.city}, ${address.street}, ${address.num}\n\n" +
+                    "Дані для будинку:\n${house ?: "не знайдено"}\n\n" +
+                    "Інші поля відповіді: ${root.keys - "data"}\n\n" +
+                    "Початок відповіді:\n${resp.take(3000)}"
+            } catch (e: Exception) {
+                Log.e(TAG, "showInfo failed", e)
+                showDebug(address.city, address.street, "Помилка: ${e.message}")
+            }
+        }
+    }
+        
     override fun getAddresses(): StateFlow<List<Address>> = addressFlow
 
     override fun removeAddress(context: Context, address: Address) {
