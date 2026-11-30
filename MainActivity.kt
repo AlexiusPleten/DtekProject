@@ -11,13 +11,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -79,6 +84,7 @@ class MainActivity : ComponentActivity() {
 fun Greeting(name: String, modifier: Modifier = Modifier) {
     val service = IAddressService.get()
     val addressList by service.getAddresses().collectAsState()
+    val debugText by ViewControl.debugInfo.collectAsState()
     val context = LocalContext.current
     var showDialog by remember { mutableStateOf(false) }
 
@@ -112,6 +118,27 @@ fun Greeting(name: String, modifier: Modifier = Modifier) {
                 }
             )
         }
+    }
+
+    val text = debugText
+    if (text != null) {
+        AlertDialog(
+            onDismissRequest = { ViewControl.debugInfo.value = null },
+            title = { Text("Діагностика") },
+            text = {
+                SelectionContainer {
+                    Text(
+                        text = text,
+                        modifier = Modifier
+                            .heightIn(max = 400.dp)
+                            .verticalScroll(rememberScrollState())
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { ViewControl.debugInfo.value = null }) { Text("OK") }
+            }
+        )
     }
 }
 
