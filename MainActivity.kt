@@ -1,8 +1,11 @@
 package com.example.dtek
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,20 +47,35 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import com.example.dtek.model.Address
 import com.example.dtek.model.IAddressService
 import com.example.dtek.model.ViewControl
 import com.example.dtek.ui.theme.AddressCard
 import com.example.dtek.ui.theme.AutoCompleteDialog
 import com.example.dtek.ui.theme.DtekTheme
+import com.example.dtek.work.PowerWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
 
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        scheduleChecks()
         ViewControl.prepareForRequest()
         readAddresses()
         setContent {
@@ -71,6 +90,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Фонова перевірка раз на 15 хвилин (мінімум для Android)
+    private fun scheduleChecks() {
+        val request = PeriodicWorkRequestBuilder<PowerWorker>(15, TimeUnit.MINUTES)
+            .setConstraints(
+                Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+            )
+            .build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            "power_check", ExistingPeriodicWorkPolicy.KEEP, request
+        )
+    }
+
     private fun readAddresses() {
         val app = applicationContext
         CoroutineScope(Dispatchers.IO).launch {
@@ -83,17 +114,27 @@ class MainActivity : ComponentActivity() {
 fun Greeting(name: String, modifier: Modifier = Modifier) {
     val service = IAddressService.get()
     val addressList by service.getAddresses().collectAsState()
+    val statuses by service.getStatuses().collectAsState()
     val debugText by ViewControl.debugInfo.collectAsState()
     val context = LocalContext.current
     var showDialog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    // Оновлення стану світла: при зміні списку адрес і далі кожні 5 хвилин
+    LaunchedEffect(addressList) {
+        while (true) {
+            service.refreshStatuses()
+            delay(5 * 60 * 1000L)
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp)) {
             items(addressList) { address ->
                 AddressCard(
                     address = address,
-                    onAddressClicked = { scope.launch { service.showInfo(address) } },
+                    status = statuses[address],
+                    onAddressClicked = { scope.launch { service.refreshStatuses() } },
                     onAddressDeleted = { service.removeAddress(context, address) },
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
@@ -122,7 +163,7 @@ fun Greeting(name: String, modifier: Modifier = Modifier) {
     if (text != null) {
         AlertDialog(
             onDismissRequest = { ViewControl.debugInfo.value = null },
-            title = { Text("Інформація") },
+            title = { Text("Діагностика") },
             text = {
                 SelectionContainer {
                     Text(
@@ -170,7 +211,7 @@ fun AddDialog(
                 PickerRow("Будинок", building, street.isNotEmpty()) { picker = Picker.BUILDING }
                 AddDialogButtons(
                     modifier = Modifier.fillMaxWidth(),
-                    confirmEnabled = city.isNotEmpty() && street.isNotEmpty(),
+                    confirmEnabled = city.isNotEmpty() && street.isNotEmpty() && building.isNotEmpty(),
                     onDismissRequest = onDismissRequest,
                     onConfirmation = {
                         onConfirmation(Address(city = city, street = street, num = building))
