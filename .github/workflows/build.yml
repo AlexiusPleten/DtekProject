@@ -9,15 +9,32 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Arrange project structure
+        run: |
+          J=app/src/main/java/com/example/dtek
+          mkdir -p $J/model $J/internet $J/utils $J/ui/theme app/src/main/res/values
+          mv MainActivity.kt $J/
+          mv Address.kt ViewControl.kt IAddressService.kt $J/model/
+          mv DetekClient.kt IDetekClient.kt $J/internet/
+          mv Utils.kt $J/utils/
+          mv AddressCard.kt AutoCompleteTextView.kt Color.kt Theme.kt Type.kt $J/ui/theme/
+          mv AndroidManifest.xml app/src/main/
+          mv colors.xml strings.xml themes.xml app/src/main/res/values/
+          sed -i '/ic_launcher/d;/data_extraction_rules/d;/backup_rules/d' app/src/main/AndroidManifest.xml
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: "8.0"
+
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
+
       - uses: actions/upload-artifact@v4
         with:
           name: app-debug
