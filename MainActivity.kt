@@ -1,6 +1,7 @@
 package com.example.dtek
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -47,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
@@ -58,6 +60,7 @@ import com.example.dtek.model.ViewControl
 import com.example.dtek.ui.theme.AddressCard
 import com.example.dtek.ui.theme.AutoCompleteDialog
 import com.example.dtek.ui.theme.DtekTheme
+import com.example.dtek.work.PowerService
 import com.example.dtek.work.PowerWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +79,7 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         scheduleChecks()
+        ContextCompat.startForegroundService(this, Intent(this, PowerService::class.java))
         ViewControl.prepareForRequest()
         readAddresses()
         setContent {
@@ -90,7 +94,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // Фонова перевірка раз на 15 хвилин (мінімум для Android)
+    // Запасна фонова перевірка раз на 15 хвилин (на випадок, якщо сервіс зупинять)
     private fun scheduleChecks() {
         val request = PeriodicWorkRequestBuilder<PowerWorker>(15, TimeUnit.MINUTES)
             .setConstraints(
