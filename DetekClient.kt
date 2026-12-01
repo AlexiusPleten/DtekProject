@@ -3,6 +3,7 @@ package com.example.dtek.internet
 import androidx.annotation.WorkerThread
 import com.example.dtek.utils.Utils
 import com.example.dtek.model.Address
+import java.io.IOException
 import java.net.CookieHandler
 import java.net.CookieManager
 import java.net.HttpURLConnection
@@ -30,7 +31,15 @@ class DetekClient : IDetekClient {
                 c.readTimeout = 15000
                 c.requestMethod = "GET"
                 c.setRequestProperty("User-Agent", UA)
-                c.inputStream.bufferedReader().use { it.readText() }
+                c.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+                c.setRequestProperty("Accept-Language", "uk-UA,uk;q=0.9")
+                val code = c.responseCode
+                val stream = if (code in 200..299) c.inputStream else c.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (code !in 200..299) {
+                    throw IOException("HTTP $code: " + body.take(200).replace('\n', ' '))
+                }
+                body
             } finally {
                 c.disconnect()
             }
@@ -41,10 +50,37 @@ class DetekClient : IDetekClient {
             val meta = "DisconSchedule.$name = "
             val pos = html.indexOf(meta)
             if (pos < 0) return ""
-            val start = pos + meta.length
-            val end = listOf(html.indexOf('\n', start), html.indexOf("</script>", start))
-                .filter { it > start }.minOrNull() ?: return ""
-            return html.substring(start, end).trim().trimEnd(';')
+            var start = pos + meta.length
+            while (start < html.length && html[start].isWhitespace()) start++
+            if (start >= html.length) return ""
+
+            val open = html[start]
+            if (open != '{' && open != '[') {
+                val end = listOf(html.indexOf('\n', start), html.indexOf("</script>", start))
+                    .filter { it > start }.minOrNull() ?: return ""
+                return html.substring(start, end).trim().trimEnd(';')
+            }
+
+            // вирізаємо JSON за парними дужками
+            var depth = 0
+            var inStr = false
+            var esc = false
+            for (i in start until html.length) {
+                val ch = html[i]
+                if (inStr) {
+                    if (esc) esc = false
+                    else if (ch == '\\') esc = true
+                    else if (ch == '"') inStr = false
+                } else when (ch) {
+                    '"' -> inStr = true
+                    '{', '[' -> depth++
+                    '}', ']' -> {
+                        depth--
+                        if (depth == 0) return html.substring(start, i + 1)
+                    }
+                }
+            }
+            return ""
         }
 
         fun parseAddressList(html: String): String = parseVar(html, "streets")
