@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import java.io.File
 
 object ViewControl : IAddressService {
     private const val TAG = "ViewControl"
@@ -56,14 +57,50 @@ object ViewControl : IAddressService {
         val app = context.applicationContext
         appContext = app
         addressFlow.value = Utils.loadAddresses(app)
-        try {
-            val html = DetekClient.getHtml()
-            csrf = DetekClient.parseCsrf(html)
-            data = Json.parseToJsonElement(DetekClient.parseAddressList(html)).jsonObject
-        } catch (e: Exception) {
-            Log.e(TAG, "Cannot load cities", e)
-            toast("Не вдалося завантажити міста: ${e.message}")
+
+        // кеш лежить у cacheDir, щоб його не сприйняли за збережену адресу
+        val cacheFile = File(app.cacheDir, "streets_cache.txt")
+        var lastError = ""
+        var loaded = false
+
+        for (attempt in 1..2) {
+            try {
+                val html = DetekClient.getHtml()
+                csrf = DetekClient.parseCsrf(html)
+                val raw = DetekClient.parseAddressList(html)
+                if (raw.isEmpty()) {
+                    lastError = "На сторінці немає списку вулиць (розмір ${html.length}).\n" +
+                        "Початок сторінки: " + html.take(300).replace('\n', ' ')
+                } else {
+                    data = Json.parseToJsonElement(raw).jsonObject
+                    try {
+                        cacheFile.writeText(raw)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Cache write failed", e)
+                    }
+                    loaded = true
+                    break
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Cannot load cities (attempt $attempt)", e)
+                lastError = e.message ?: e.toString()
+            }
+            if (attempt < 2) Thread.sleep(1500)
         }
+
+        if (loaded) return
+
+        // сайт не віддав список: пробуємо збережену копію
+        try {
+            if (cacheFile.exists()) {
+                data = Json.parseToJsonElement(cacheFile.readText()).jsonObject
+                toast("Сайт недоступний, використано збережений список міст")
+                return
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Cache read failed", e)
+        }
+        debugInfo.value = "Не вдалося завантажити міста.\n\n$lastError"
     }
 
     override fun getCities(): List<String> = data.keys.toList()
