@@ -1,6 +1,7 @@
 package com.example.dtek.work
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -20,12 +21,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class PowerWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
-
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
-            val app = applicationContext
+            PowerMonitor.checkAndNotify(applicationContext)
+            Result.success()
+        } catch (e: Exception) {
+            Result.retry()
+        }
+    }
+}
+
+object PowerMonitor {
+    private val lock = Any()
+
+    // Перевіряє стан світла й сповіщає, якщо він змінився з минулої перевірки
+    fun checkAndNotify(app: Context) {
+        synchronized(lock) {
             val addresses = Utils.loadAddresses(app)
-            if (addresses.isEmpty()) return@withContext Result.success()
+            if (addresses.isEmpty()) return@synchronized
 
             val statuses = PowerChecker.check(addresses)
             val prefs = app.getSharedPreferences("power_state", Context.MODE_PRIVATE)
@@ -40,15 +53,44 @@ class PowerWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
                 editor.putBoolean(key, on)
             }
             editor.apply()
-            Result.success()
-        } catch (e: Exception) {
-            Result.retry()
         }
     }
 }
 
 object Notifier {
     private const val CHANNEL = "power"
+    private const val SERVICE_CHANNEL = "power_service"
+    const val SERVICE_ID = 1001
+
+    private fun ensureChannels(context: Context) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Світло", NotificationManager.IMPORTANCE_HIGH)
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(SERVICE_CHANNEL, "Моніторинг", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+    }
+
+    private fun openApp(context: Context): PendingIntent =
+        PendingIntent.getActivity(
+            context, 0, Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+    // Постійне сповіщення, яке вимагає Android для фонового сервісу
+    fun serviceNotification(context: Context): Notification {
+        ensureChannels(context)
+        return NotificationCompat.Builder(context, SERVICE_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Моніторинг світла")
+            .setContentText("Перевірка кожні кілька хвилин")
+            .setOngoing(true)
+            .setContentIntent(openApp(context))
+            .build()
+    }
 
     fun notifyChange(context: Context, address: Address, on: Boolean, note: String) {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -56,27 +98,19 @@ object Notifier {
             != PackageManager.PERMISSION_GRANTED
         ) return
 
+        ensureChannels(context)
         val nm = context.getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Світло", NotificationManager.IMPORTANCE_HIGH)
-            )
-        }
 
         val title = if (on) "Світло з'явилося" else "Світло зникло"
         val where = listOf(address.street, address.num).filter { it.isNotEmpty() }.joinToString(", ")
         val text = if (note.isNotEmpty()) "$where. $note" else where
 
-        val open = PendingIntent.getActivity(
-            context, 0, Intent(context, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(text)
             .setAutoCancel(true)
-            .setContentIntent(open)
+            .setContentIntent(openApp(context))
             .build()
         nm.notify(Utils.fileNameFor(address).hashCode(), notification)
     }
