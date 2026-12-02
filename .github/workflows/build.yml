@@ -13,7 +13,7 @@ jobs:
       - name: Arrange project structure
         run: |
           J=app/src/main/java/com/example/dtek
-          mkdir -p $J/model $J/internet $J/utils $J/ui/theme $J/work app/src/main/res/values
+          mkdir -p $J/model $J/internet $J/utils $J/ui/theme $J/work app/src/main/res/values app/src/main/res/mipmap-xxxhdpi
           mv MainActivity.kt $J/
           mv Address.kt ViewControl.kt IAddressService.kt PowerChecker.kt $J/model/
           mv DetekClient.kt IDetekClient.kt $J/internet/
@@ -22,7 +22,9 @@ jobs:
           mv AddressCard.kt AutoCompleteTextView.kt Color.kt Theme.kt Type.kt $J/ui/theme/
           mv AndroidManifest.xml app/src/main/
           mv colors.xml strings.xml themes.xml app/src/main/res/values/
+          mv ic_launcher.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
           sed -i '/ic_launcher/d;/data_extraction_rules/d;/backup_rules/d' app/src/main/AndroidManifest.xml
+          sed -i 's|<application|<application\n        android:icon="@mipmap/ic_launcher"|' app/src/main/AndroidManifest.xml
           sed -i '1i @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)' $J/ui/theme/AutoCompleteTextView.kt
 
       - name: Write Gradle files
