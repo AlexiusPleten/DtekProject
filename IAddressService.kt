@@ -17,6 +17,9 @@ interface IAddressService {
     fun getStatuses(): StateFlow<Map<Address, PowerStatus>>
     suspend fun refreshStatuses()
 
+    // Графік для вікна адреси
+    suspend fun loadSchedule(address: Address): ScheduleResult
+
     companion object {
         fun get(): IAddressService = ViewControl
     }
