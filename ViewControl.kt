@@ -21,6 +21,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 object ViewControl : IAddressService {
     private const val TAG = "ViewControl"
@@ -29,8 +32,8 @@ object ViewControl : IAddressService {
     private val statusFlow = MutableStateFlow<Map<Address, PowerStatus>>(emptyMap())
     private val detek = DetekClient()
 
-    // Текст для вікна діагностики (null = вікно закрите)
-    val debugInfo = MutableStateFlow<String?>(null)
+    // Остання помилка (null = помилок не було)
+    val lastError = MutableStateFlow<String?>(null)
 
     @Volatile private var csrf: String = ""
     @Volatile private var data: JsonObject = JsonObject(emptyMap())
@@ -45,31 +48,39 @@ object ViewControl : IAddressService {
         }
     }
 
+    // Записує помилку для кнопки ⚠; silent = без повідомлення на екрані
+    private fun reportError(note: String, silent: Boolean = false) {
+        val time = SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault()).format(Date())
+        lastError.value = "$time\n\n$note"
+        if (!silent) toast("Сталася помилка. Деталі: кнопка ⚠ внизу ліворуч")
+    }
+
     private fun showDebug(city: String, street: String, note: String) {
-        debugInfo.value = "Місто: $city\n" +
-            "Вулиця: $street\n" +
-            "Запит: ${Utils.addressToUrl(Address(city = city, street = street))}\n\n" +
-            "$note\n\n" +
-            "Відповідь сервера:\n${detek.lastResponse}"
+        val response = detek.lastResponse
+        reportError(
+            "Місто: $city\nВулиця: $street\n\n$note" +
+                if (response.isNotEmpty()) "\n\nВідповідь сервера:\n$response" else ""
+        )
     }
 
     override fun readAddresses(context: Context) {
         val app = context.applicationContext
         appContext = app
+        DetekClient.setCacheDir(app.cacheDir)
         addressFlow.value = Utils.loadAddresses(app)
 
-        // кеш лежить у cacheDir, щоб його не сприйняли за збережену адресу
+        // кеш міст лежить у cacheDir, щоб його не сприйняли за збережену адресу
         val cacheFile = File(app.cacheDir, "streets_cache.txt")
-        var lastError = ""
+        var lastErr = ""
         var loaded = false
 
         for (attempt in 1..2) {
             try {
-                val html = DetekClient.getHtml()
+                val html = DetekClient.getPage()
                 csrf = DetekClient.parseCsrf(html)
                 val raw = DetekClient.parseAddressList(html)
                 if (raw.isEmpty()) {
-                    lastError = "На сторінці немає списку вулиць (розмір ${html.length}).\n" +
+                    lastErr = "На сторінці немає списку вулиць (розмір ${html.length}).\n" +
                         "Початок сторінки: " + html.take(300).replace('\n', ' ')
                 } else {
                     data = Json.parseToJsonElement(raw).jsonObject
@@ -83,7 +94,7 @@ object ViewControl : IAddressService {
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Cannot load cities (attempt $attempt)", e)
-                lastError = e.message ?: e.toString()
+                lastErr = e.message ?: e.toString()
             }
             if (attempt < 2) Thread.sleep(1500)
         }
@@ -94,13 +105,13 @@ object ViewControl : IAddressService {
         try {
             if (cacheFile.exists()) {
                 data = Json.parseToJsonElement(cacheFile.readText()).jsonObject
-                toast("Сайт недоступний, використано збережений список міст")
+                reportError("Сайт недоступний, використано збережений список міст.\n\n$lastErr")
                 return
             }
         } catch (e: Exception) {
             Log.e(TAG, "Cache read failed", e)
         }
-        debugInfo.value = "Не вдалося завантажити міста.\n\n$lastError"
+        reportError("Не вдалося завантажити міста.\n\n$lastErr")
     }
 
     override fun getCities(): List<String> = data.keys.toList()
@@ -113,12 +124,13 @@ object ViewControl : IAddressService {
         }
 
     private fun refreshCsrf() {
-        csrf = DetekClient.parseCsrf(DetekClient.getHtml())
+        csrf = DetekClient.parseCsrf(DetekClient.getPage(true))
     }
 
     override suspend fun getBuildings(city: String, street: String): List<String> =
         withContext(Dispatchers.IO) {
             try {
+                detek.lastResponse = ""
                 if (csrf.isEmpty()) refreshCsrf()
                 val address = Address(city = city, street = street)
                 var resp = detek.request(csrf, address)
@@ -151,12 +163,44 @@ object ViewControl : IAddressService {
     override suspend fun refreshStatuses() {
         withContext(Dispatchers.IO) {
             try {
-                statusFlow.value = PowerChecker.check(addressFlow.value)
+                val result = PowerChecker.check(addressFlow.value)
+                statusFlow.value = result
+                val unknown = result.filter { it.value.isOn == null }
+                if (unknown.isNotEmpty()) {
+                    val details = unknown.entries.joinToString("\n") {
+                        "${it.key.street}, ${it.key.num}: ${it.value.note}"
+                    }
+                    val failure = DetekClient.lastFailure
+                    reportError(
+                        "Не вдалося визначити стан світла.\n\n$details" +
+                            if (failure.isNotEmpty()) "\n\nОстання помилка мережі: $failure" else "",
+                        silent = true
+                    )
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "Status refresh failed", e)
+                reportError("Помилка оновлення стану: ${e.message}", silent = true)
             }
         }
     }
+
+    override suspend fun loadSchedule(address: Address): ScheduleResult =
+        withContext(Dispatchers.IO) {
+            try {
+                val result = PowerChecker.loadSchedule(address)
+                if (result.error != null) {
+                    reportError(
+                        "Графік для ${address.street}, ${address.num}:\n${result.error}",
+                        silent = true
+                    )
+                }
+                result
+            } catch (e: Exception) {
+                Log.e(TAG, "Schedule failed", e)
+                reportError("Графік для ${address.street}, ${address.num}: ${e.message}", silent = true)
+                ScheduleResult(error = e.message ?: e.toString())
+            }
+        }
 
     override fun getAddresses(): StateFlow<List<Address>> = addressFlow
 
