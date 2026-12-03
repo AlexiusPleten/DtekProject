@@ -3,6 +3,7 @@ package com.example.dtek.internet
 import androidx.annotation.WorkerThread
 import com.example.dtek.utils.Utils
 import com.example.dtek.model.Address
+import java.io.File
 import java.io.IOException
 import java.net.CookieHandler
 import java.net.CookieManager
@@ -17,10 +18,76 @@ class DetekClient : IDetekClient {
         private const val UA =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
 
+        private const val PAGE_TTL_MS = 30 * 60 * 1000L
+        private const val BLOCK_BACKOFF_MS = 30 * 60 * 1000L
+
+        // Остання помилка мережі (для кнопки помилок)
+        @Volatile var lastFailure: String = ""
+
+        @Volatile private var cacheDir: File? = null
+        private var pageCache: String = ""
+        private var pageTime: Long = 0L
+        private var blockedUntil: Long = 0L
+
         init {
             // зберігаємо cookies між запитами (сесія + CSRF)
             if (CookieHandler.getDefault() == null) {
                 CookieHandler.setDefault(CookieManager())
+            }
+        }
+
+        fun setCacheDir(dir: File) {
+            cacheDir = dir
+        }
+
+        private fun cacheFile(): File? = cacheDir?.let { File(it, "page_cache.html") }
+
+        private fun loadDisk() {
+            try {
+                val f = cacheFile() ?: return
+                if (f.exists()) {
+                    pageCache = f.readText()
+                    pageTime = f.lastModified()
+                }
+            } catch (e: Exception) {
+                android.util.Log.e(TAG, "Page cache read failed", e)
+            }
+        }
+
+        private fun saveDisk(html: String) {
+            try {
+                cacheFile()?.writeText(html)
+            } catch (e: Exception) {
+                android.util.Log.e(TAG, "Page cache write failed", e)
+            }
+        }
+
+        // Сторінка з кешем: не частіше разу на 30 хв, після 403 пауза 30 хв
+        @Synchronized
+        fun getPage(forceFresh: Boolean = false): String {
+            val now = System.currentTimeMillis()
+            if (pageCache.isEmpty()) loadDisk()
+
+            val fresh = pageCache.isNotEmpty() && now - pageTime < PAGE_TTL_MS
+            if (fresh && !forceFresh) return pageCache
+
+            if (now < blockedUntil) {
+                if (pageCache.isNotEmpty()) return pageCache
+                throw IOException("Сайт тимчасово блокує запити, спробуйте пізніше")
+            }
+
+            return try {
+                val html = getHtml()
+                pageCache = html
+                pageTime = now
+                saveDisk(html)
+                html
+            } catch (e: Exception) {
+                lastFailure = "Сторінка: ${e.message}"
+                if (e.message?.startsWith("HTTP 403") == true) {
+                    blockedUntil = now + BLOCK_BACKOFF_MS
+                }
+                if (pageCache.isNotEmpty()) pageCache else throw e
             }
         }
 
@@ -33,6 +100,7 @@ class DetekClient : IDetekClient {
                 c.setRequestProperty("User-Agent", UA)
                 c.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
                 c.setRequestProperty("Accept-Language", "uk-UA,uk;q=0.9")
+                c.setRequestProperty("Upgrade-Insecure-Requests", "1")
                 val code = c.responseCode
                 val stream = if (code in 200..299) c.inputStream else c.errorStream
                 val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
@@ -124,9 +192,13 @@ class DetekClient : IDetekClient {
             val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
             lastResponse = "HTTP $code: " + body.take(2000)
             android.util.Log.d(TAG, lastResponse)
-            if (code != HttpURLConnection.HTTP_OK) "" else body
+            if (code != HttpURLConnection.HTTP_OK) {
+                lastFailure = "Запит адреси: HTTP $code"
+                ""
+            } else body
         } catch (e: Exception) {
             lastResponse = "Помилка: ${e.message}"
+            lastFailure = "Запит адреси: ${e.message}"
             android.util.Log.e(TAG, "Request failed", e)
             ""
         } finally {
@@ -135,5 +207,5 @@ class DetekClient : IDetekClient {
     }
 
     @WorkerThread
-    fun requestCSRF(): String = parseCsrf(getHtml())
+    fun requestCSRF(): String = parseCsrf(getPage())
 }
