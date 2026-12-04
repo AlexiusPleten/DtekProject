@@ -15,10 +15,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,7 +32,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
@@ -58,10 +57,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -196,31 +197,53 @@ fun Greeting(name: String, modifier: Modifier = Modifier) {
     }
 
     if (showError) {
-        AlertDialog(
-            onDismissRequest = { showError = false },
-            title = { Text("Остання помилка") },
-            text = {
-                SelectionContainer {
-                    Text(
-                        text = lastError ?: "Помилок поки не було.",
-                        modifier = Modifier
-                            .heightIn(max = 400.dp)
-                            .verticalScroll(rememberScrollState())
-                    )
+        ErrorDialog(
+            text = lastError,
+            onClear = {
+                ViewControl.lastError.value = null
+                showError = false
+            },
+            onDismiss = { showError = false }
+        )
+    }
+}
+
+// ---------- Вікно останньої помилки ----------
+
+@Composable
+private fun ErrorDialog(text: String?, onClear: () -> Unit, onDismiss: () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(0.95f).fillMaxHeight(0.7f),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text("Остання помилка", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    SelectionContainer {
+                        Text(text ?: "Помилок поки не було.", fontSize = 13.sp)
+                    }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showError = false }) { Text("OK") }
-            },
-            dismissButton = {
-                if (lastError != null) {
-                    TextButton(onClick = {
-                        ViewControl.lastError.value = null
-                        showError = false
-                    }) { Text("Очистити") }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    if (text != null) {
+                        TextButton(onClick = onClear) { Text("Очистити") }
+                    }
+                    TextButton(onClick = onDismiss) { Text("OK") }
                 }
             }
-        )
+        }
     }
 }
 
@@ -242,24 +265,39 @@ fun ScheduleDialog(address: Address, onDismiss: () -> Unit) {
     var result by remember(address) { mutableStateOf<ScheduleResult?>(null) }
     LaunchedEffect(address) { result = service.loadSchedule(address) }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                listOf(address.street, address.num).filter { it.isNotEmpty() }.joinToString(", ")
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                ScheduleContent(result)
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(0.95f).fillMaxHeight(0.85f),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = listOf(address.street, address.num)
+                        .filter { it.isNotEmpty() }.joinToString(", "),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    ScheduleContent(result)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) { Text("Закрити") }
+                }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрити") } }
-    )
+        }
+    }
 }
 
 @Composable
@@ -372,9 +410,12 @@ fun AddDialog(
     var buildings by remember { mutableStateOf<List<String>>(emptyList()) }
     var picker by remember { mutableStateOf<Picker?>(null) }
 
-    Dialog(onDismissRequest = onDismissRequest) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Card(
-            modifier = modifier.fillMaxWidth().padding(16.dp),
+            modifier = modifier.fillMaxWidth(0.95f),
             shape = RoundedCornerShape(16.dp)
         ) {
             Column(
@@ -456,7 +497,11 @@ private fun PickerRow(label: String, value: String, enabled: Boolean, onClick: (
         enabled = enabled,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
-        Text(if (value.isEmpty()) label else "$label: $value")
+        Text(
+            text = if (value.isEmpty()) label else "$label: $value",
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
